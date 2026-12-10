@@ -1,0 +1,767 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+  <title>Mata Robot ESP32 - Torso & Full Body Lock</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; user-select: none; }
+    body {
+      background-color: #050508;
+      color: #ffffff;
+      font-family: 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;
+      overflow: hidden;
+      width: 100vw;
+      height: 100vh;
+      display: flex;
+      justify-content: center;
+      align-items: center;
+    }
+
+    #rotate-warning {
+      display: none;
+      position: fixed;
+      inset: 0;
+      background: #050508;
+      z-index: 9999;
+      flex-direction: column;
+      justify-content: center;
+      align-items: center;
+      text-align: center;
+      padding: 20px;
+    }
+    @media screen and (orientation: portrait) {
+      #rotate-warning { display: flex; }
+    }
+
+    #eye-canvas {
+      width: 100vw;
+      height: 100vh;
+      display: block;
+    }
+
+    #hud {
+      position: fixed;
+      top: 12px;
+      left: 16px;
+      right: 16px;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      pointer-events: none;
+      font-size: 13px;
+      opacity: 0.85;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+    .badge {
+      background: rgba(255, 255, 255, 0.12);
+      padding: 5px 12px;
+      border-radius: 20px;
+      backdrop-filter: blur(4px);
+    }
+    .badge.locked { background: rgba(0, 230, 118, 0.25); color: #00e676; border: 1px solid #00e676; }
+    .badge.cmd-active { background: rgba(41, 182, 246, 0.25); color: #29b6f6; }
+
+    #lock-progress-container {
+      position: fixed;
+      bottom: 24px;
+      left: 50%;
+      transform: translateX(-50%);
+      width: 260px;
+      background: rgba(255, 255, 255, 0.15);
+      border-radius: 12px;
+      padding: 4px;
+      display: none;
+      text-align: center;
+      pointer-events: none;
+    }
+    #lock-progress-bar {
+      height: 10px;
+      width: 0%;
+      background: #00e676;
+      border-radius: 8px;
+      transition: width 0.1s linear;
+    }
+    #lock-progress-text {
+      font-size: 12px;
+      margin-top: 4px;
+      color: #00e676;
+      font-weight: bold;
+    }
+
+    #settings-modal {
+      display: none;
+      position: fixed;
+      inset: 0;
+      background: rgba(0, 0, 0, 0.85);
+      z-index: 100;
+      justify-content: center;
+      align-items: center;
+      padding: 16px;
+    }
+    .settings-box {
+      background: #161822;
+      border: 1px solid #2d3142;
+      border-radius: 16px;
+      width: 100%;
+      max-width: 700px;
+      max-height: 92vh;
+      overflow-y: auto;
+      padding: 20px;
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 14px;
+    }
+    .settings-header {
+      grid-column: 1 / -1;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      border-bottom: 1px solid #2d3142;
+      padding-bottom: 10px;
+    }
+    .control-group {
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      background: #1e2130;
+      padding: 12px;
+      border-radius: 10px;
+    }
+    label { font-size: 13px; color: #b0b5c9; display: flex; justify-content: space-between; }
+    label span { color: #fff; font-weight: bold; }
+    input[type="text"], input[type="range"], select { width: 100%; }
+    input[type="text"], select {
+      background: #12141d; border: 1px solid #3a3f55; color: #fff;
+      padding: 8px; border-radius: 6px; font-size: 13px;
+    }
+    .btn-row {
+      grid-column: 1 / -1;
+      display: flex;
+      gap: 10px;
+    }
+    button {
+      flex: 1; padding: 12px; border: none; border-radius: 8px;
+      font-weight: bold; font-size: 14px; cursor: pointer; color: #fff;
+    }
+    .btn-start { background: #00c853; }
+    .btn-motor { background: #2979ff; }
+    .btn-motor.off { background: #d50000; }
+    .btn-close { background: #455a64; }
+
+    #video-preview-container {
+      grid-column: 1 / -1;
+      display: flex;
+      align-items: center;
+      gap: 14px;
+      background: #12141d;
+      padding: 10px;
+      border-radius: 10px;
+    }
+    #webcam {
+      width: 150px;
+      height: 85px;
+      object-fit: cover;
+      border-radius: 8px;
+      background: #000;
+      transform: scaleX(-1);
+    }
+  </style>
+</head>
+<body>
+
+  <div id="rotate-warning">
+    <h2>Putar HP ke Posisi Landscape</h2>
+    <p style="margin-top:8px; color:#aaa;">Aplikasi mata robot dirancang khusus untuk layar mendatar.</p>
+  </div>
+
+  <canvas id="eye-canvas"></canvas>
+
+  <div id="hud">
+    <div id="status-lock" class="badge">MODE: BEBAS (5 Jari 3 Detik = Lock)</div>
+    <div id="status-target" class="badge">TARGET: -</div>
+    <div id="status-cmd" class="badge cmd-active">MOTOR: OFF | CMD: DIAM</div>
+  </div>
+
+  <div id="lock-progress-container">
+    <div id="lock-progress-bar"></div>
+    <div id="lock-progress-text">Tahan 5 Jari: 0.0s / 3.0s</div>
+  </div>
+
+  <div id="settings-modal">
+    <div class="settings-box" onclick="event.stopPropagation()">
+      <div class="settings-header">
+        <h3>Pengaturan Robot & Kalibrasi Jarak Perut/Badan</h3>
+        <button class="btn-close" style="flex:0; padding:6px 14px;" onclick="toggleSettings(false)">Tutup</button>
+      </div>
+
+      <div id="video-preview-container">
+        <video id="webcam" autoplay playsinline muted></video>
+        <div style="font-size: 12px; color: #ccc; line-height: 1.5;">
+          <div><b>Status AI:</b> <span id="ai-status">Menunggu Kamera...</span></div>
+          <div><b>Terdeteksi:</b> <span id="live-detect-type">Perut/Badan</span></div>
+          <div><b>Ukuran Perut/Badan:</b> <span id="live-target-size">0%</span> (Mengecil = menjauh)</div>
+          <div><b>Kalibrasi:</b> Jika ukuran perut/badan mengecil di bawah Batas Jarak Maju, robot kirim <b>MAJU</b>.</div>
+        </div>
+      </div>
+
+      <div class="control-group">
+        <label>IP Address ESP32:</label>
+        <input type="text" id="esp-ip" value="192.168.4.1">
+      </div>
+
+      <div class="control-group">
+        <label>Batas Jarak Maju (Ukuran Perut/Badan): <span id="val-dist">22%</span></label>
+        <input type="range" id="cfg-dist" min="5" max="75" value="22" oninput="updateCfg()">
+        <small style="color:#888; font-size:11px;">Robot MAJU jika ukuran perut/badan &lt; nilai ini</small>
+      </div>
+
+      <div class="control-group">
+        <label>Batas Belok Kiri/Kanan (Deadzone): <span id="val-deadzone">16%</span></label>
+        <input type="range" id="cfg-deadzone" min="5" max="35" value="16" oninput="updateCfg()">
+        <small style="color:#888; font-size:11px;">Geser kiri/kanan melewati nilai ini akan kirim KIRI/KANAN</small>
+      </div>
+
+      <div class="control-group">
+        <label>Prioritas Saat Menjauh:</label>
+        <select id="cfg-move-mode" onchange="updateCfg()">
+          <option value="forward_when_far" selected>Prioritas MAJU Saat Menjauh, Belok Saat Cukup Dekat</option>
+          <option value="center_first">Luruskan Dulu (KIRI/KANAN), Lalu MAJU</option>
+        </select>
+      </div>
+
+      <div class="control-group" style="grid-column: 1 / -1;">
+        <label>Balik Arah Kiri-Kanan (Mirror Kamera):</label>
+        <select id="cfg-mirror" onchange="updateCfg()">
+          <option value="true" selected>Ya (Sesuai Pandangan Robot)</option>
+          <option value="false">Tidak (Raw Kamera)</option>
+        </select>
+      </div>
+
+      <div class="btn-row">
+        <button class="btn-start" onclick="startSystem()">1. Aktifkan Kamera & Fullscreen</button>
+        <button id="btn-toggle-motor" class="btn-motor off" onclick="toggleMotor()">2. Motor Robot: MATI</button>
+      </div>
+    </div>
+  </div>
+
+  <script type="module">
+    import { PoseLandmarker, HandLandmarker, FilesetResolver } from "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14";
+
+    const canvas = document.getElementById("eye-canvas");
+    const ctx = canvas.getContext("2d");
+    const video = document.getElementById("webcam");
+    const settingsModal = document.getElementById("settings-modal");
+    const hudLock = document.getElementById("status-lock");
+    const hudTarget = document.getElementById("status-target");
+    const hudCmd = document.getElementById("status-cmd");
+    const lockBox = document.getElementById("lock-progress-container");
+    const lockBar = document.getElementById("lock-progress-bar");
+    const lockText = document.getElementById("lock-progress-text");
+
+    let config = {
+      espIp: "192.168.4.1",
+      minTargetSizePct: 22,
+      deadzonePct: 16,
+      moveMode: "forward_when_far",
+      mirror: true,
+      motorEnabled: false
+    };
+
+    let poseLandmarker = null;
+    let handLandmarker = null;
+    let isRunning = false;
+    let lastVideoTime = -1;
+
+    let isLocked = false;
+    let lockedCenter = { x: 0.5, y: 0.5, size: 0 };
+
+    let fiveFingersStartTime = 0;
+    let gestureCooldown = false;
+
+    let currentCmd = "DIAM";
+    let lastSentTime = 0;
+
+    let eyeTargetX = 0;
+    let eyeTargetY = 0;
+    let eyeCurrentX = 0;
+    let eyeCurrentY = 0;
+    let eyeScale = 1.0;
+    let blinkAmount = 0;
+    let nextBlinkTime = Date.now() + 2500;
+    let isBlinking = false;
+
+    async function initAI() {
+      document.getElementById("ai-status").innerText = "Memuat Perut, Badan & Tangan...";
+      const vision = await FilesetResolver.forVisionTasks(
+        "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/wasm"
+      );
+
+      poseLandmarker = await PoseLandmarker.createFromOptions(vision, {
+        baseOptions: {
+          modelAssetPath: "https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_full/float16/1/pose_landmarker_full.task",
+          delegate: "GPU"
+        },
+        runningMode: "VIDEO",
+        numPoses: 2,
+        minPoseDetectionConfidence: 0.35,
+        minTrackingConfidence: 0.35
+      });
+
+      handLandmarker = await HandLandmarker.createFromOptions(vision, {
+        baseOptions: {
+          modelAssetPath: "https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task",
+          delegate: "GPU"
+        },
+        runningMode: "VIDEO",
+        numHands: 2,
+        minHandDetectionConfidence: 0.55
+      });
+
+      document.getElementById("ai-status").innerText = "AI Siap!";
+    }
+
+    window.toggleSettings = (show) => {
+      settingsModal.style.display = show ? "flex" : "none";
+    };
+
+    canvas.addEventListener("click", () => toggleSettings(true));
+
+    window.updateCfg = () => {
+      config.espIp = document.getElementById("esp-ip").value.trim();
+      config.minTargetSizePct = parseInt(document.getElementById("cfg-dist").value);
+      config.deadzonePct = parseInt(document.getElementById("cfg-deadzone").value);
+      config.moveMode = document.getElementById("cfg-move-mode").value;
+      config.mirror = document.getElementById("cfg-mirror").value === "true";
+      document.getElementById("webcam").style.transform = config.mirror ? "scaleX(-1)" : "none";
+
+      document.getElementById("val-dist").innerText = config.minTargetSizePct + "%";
+      document.getElementById("val-deadzone").innerText = config.deadzonePct + "%";
+    };
+
+    window.toggleMotor = () => {
+      config.motorEnabled = !config.motorEnabled;
+      const btn = document.getElementById("btn-toggle-motor");
+      if (config.motorEnabled) {
+        btn.innerText = "2. Motor Robot: AKTIF";
+        btn.classList.remove("off");
+      } else {
+        btn.innerText = "2. Motor Robot: MATI";
+        btn.classList.add("off");
+        sendCommandToESP("DIAM", true);
+      }
+      updateHUD();
+    };
+
+    window.startSystem = async () => {
+      try {
+        if (document.documentElement.requestFullscreen) {
+          await document.documentElement.requestFullscreen().catch(() => {});
+        }
+        if (screen.orientation && screen.orientation.lock) {
+          await screen.orientation.lock("landscape").catch(() => {});
+        }
+
+        if (!poseLandmarker || !handLandmarker) {
+          await initAI();
+        }
+
+        const stream = await navigator.mediaDevices.getUserMedia({
+          video: { facingMode: "user", width: { ideal: 640 }, height: { ideal: 360 } },
+          audio: false
+        });
+        video.srcObject = stream;
+        await video.play();
+        isRunning = true;
+        toggleSettings(false);
+        detectLoop();
+      } catch (err) {
+        alert("Gagal mengakses kamera: " + err.message + "\nPastikan dibuka via HTTPS atau localhost!");
+      }
+    };
+
+    function isFiveFingersOpen(landmarks) {
+      const indexOpen = landmarks[8].y < landmarks[6].y;
+      const middleOpen = landmarks[12].y < landmarks[10].y;
+      const ringOpen = landmarks[16].y < landmarks[14].y;
+      const pinkyOpen = landmarks[20].y < landmarks[18].y;
+
+      const thumbDistTip = Math.hypot(landmarks[4].x - landmarks[17].x, landmarks[4].y - landmarks[17].y);
+      const thumbDistIp = Math.hypot(landmarks[3].x - landmarks[17].x, landmarks[3].y - landmarks[17].y);
+      const thumbOpen = thumbDistTip > thumbDistIp * 1.12;
+
+      return indexOpen && middleOpen && ringOpen && pinkyOpen && thumbOpen;
+    }
+
+    function extractStomachAndBodyTargets(poseResult) {
+      const targets = [];
+      if (!poseResult || !poseResult.landmarks) return targets;
+
+      for (const lm of poseResult.landmarks) {
+        const waistPts = [11, 12, 23, 24].map(idx => lm[idx]).filter(pt => pt && (pt.visibility ?? 0) > 0.25);
+        const fullPts = [0, 11, 12, 13, 14, 23, 24, 25, 26, 27, 28].map(idx => lm[idx]).filter(pt => pt && (pt.visibility ?? 0) > 0.25);
+
+        if (waistPts.length >= 2) {
+          let wMinX = 1, wMaxX = 0, wMinY = 1, wMaxY = 0;
+          for (const pt of waistPts) {
+            const x = config.mirror ? (1.0 - pt.x) : pt.x;
+            const y = pt.y;
+            if (x < wMinX) wMinX = x;
+            if (x > wMaxX) wMaxX = x;
+            if (y < wMinY) wMinY = y;
+            if (y > wMaxY) wMaxY = y;
+          }
+
+          const waistWidthPct = Math.max(2, (wMaxX - wMinX) * 100);
+          const waistHeightPct = Math.max(2, (wMaxY - wMinY) * 100);
+          const waistSizePct = (waistWidthPct * 0.65) + (waistHeightPct * 0.35);
+
+          let cx = (wMinX + wMaxX) / 2;
+          let cy = (wMinY + wMaxY) / 2;
+          let sizePct = waistSizePct;
+          let label = "PERUT";
+
+          if (fullPts.length >= 5) {
+            let fMinX = 1, fMaxX = 0, fMinY = 1, fMaxY = 0;
+            for (const pt of fullPts) {
+              const x = config.mirror ? (1.0 - pt.x) : pt.x;
+              const y = pt.y;
+              if (x < fMinX) fMinX = x;
+              if (x > fMaxX) fMaxX = x;
+              if (y < fMinY) fMinY = y;
+              if (y > fMaxY) fMaxY = y;
+            }
+            const fullWidthPct = (fMaxX - fMinX) * 100;
+            const fullHeightPct = (fMaxY - fMinY) * 100;
+            const fullSizePct = (fullWidthPct * 0.4) + (fullHeightPct * 0.6);
+
+            sizePct = (waistSizePct * 0.5) + (fullSizePct * 0.5);
+            cy = (fMinY + fMaxY) / 2;
+            label = "PERUT+BADAN";
+          }
+
+          targets.push({ x: cx, y: cy, size: sizePct, type: label });
+        }
+      }
+      return targets;
+    }
+
+    function detectLoop() {
+      if (!isRunning) return;
+
+      if (video.currentTime !== lastVideoTime && video.readyState >= 2) {
+        lastVideoTime = video.currentTime;
+        const now = performance.now();
+
+        const poseResult = poseLandmarker.detectForVideo(video, now);
+        const handResult = handLandmarker.detectForVideo(video, now);
+
+        const allTargets = extractStomachAndBodyTargets(poseResult);
+
+        let fiveFingersHandPos = null;
+        if (handResult.landmarks && handResult.landmarks.length > 0) {
+          for (const lm of handResult.landmarks) {
+            if (isFiveFingersOpen(lm)) {
+              let hx = lm[9].x;
+              if (config.mirror) hx = 1.0 - hx;
+              fiveFingersHandPos = { x: hx, y: lm[9].y };
+              break;
+            }
+          }
+        }
+
+        if (fiveFingersHandPos && !gestureCooldown) {
+          if (fiveFingersStartTime === 0) {
+            fiveFingersStartTime = Date.now();
+          }
+          const elapsed = Date.now() - fiveFingersStartTime;
+          const pct = Math.min(100, (elapsed / 3000) * 100);
+
+          lockBox.style.display = "block";
+          lockBar.style.width = pct + "%";
+          lockText.innerText = `${isLocked ? "Lepas Lock" : "Kunci Target"}: ${(elapsed / 1000).toFixed(1)}s / 3.0s`;
+
+          if (elapsed >= 3000) {
+            gestureCooldown = true;
+            fiveFingersStartTime = 0;
+            lockBox.style.display = "none";
+
+            if (isLocked) {
+              isLocked = false;
+            } else if (allTargets.length > 0) {
+              let closest = allTargets[0];
+              let minDist = 999;
+              for (const t of allTargets) {
+                const d = Math.hypot(t.x - fiveFingersHandPos.x, t.y - fiveFingersHandPos.y);
+                if (d < minDist) {
+                  minDist = d;
+                  closest = t;
+                }
+              }
+              isLocked = true;
+              lockedCenter = { ...closest };
+            }
+            updateHUD();
+            setTimeout(() => { gestureCooldown = false; }, 1500);
+          }
+        } else {
+          fiveFingersStartTime = 0;
+          lockBox.style.display = "none";
+        }
+
+        let target = null;
+        if (isLocked) {
+          if (allTargets.length > 0) {
+            let bestMatch = null;
+            let bestDist = 0.45;
+            for (const t of allTargets) {
+              const d = Math.hypot(t.x - lockedCenter.x, t.y - lockedCenter.y);
+              if (d < bestDist) {
+                bestDist = d;
+                bestMatch = t;
+              }
+            }
+            if (bestMatch) {
+              target = bestMatch;
+              lockedCenter = { ...bestMatch };
+            }
+          }
+        } else {
+          if (allTargets.length > 0) {
+            target = allTargets.reduce((prev, curr) => (curr.size > prev.size ? curr : prev));
+          }
+        }
+
+        if (target) {
+          document.getElementById("live-detect-type").innerText = target.type;
+          document.getElementById("live-target-size").innerText = target.size.toFixed(1) + "%";
+          hudTarget.innerText = `${target.type}: ${target.size.toFixed(0)}%`;
+
+          eyeTargetX = (target.x - 0.5) * 2;
+          eyeTargetY = (target.y - 0.5) * 2;
+          const isFar = target.size < config.minTargetSizePct;
+          eyeScale = isFar ? 1.12 : 1.0;
+
+          const offsetFromCenterPct = (target.x - 0.5) * 100;
+          const outOfCenterLeft = offsetFromCenterPct < -config.deadzonePct;
+          const outOfCenterRight = offsetFromCenterPct > config.deadzonePct;
+
+          let nextCmd = "DIAM";
+          if (config.moveMode === "forward_when_far") {
+            if (isFar) {
+              nextCmd = "MAJU";
+            } else if (outOfCenterLeft) {
+              nextCmd = "KIRI";
+            } else if (outOfCenterRight) {
+              nextCmd = "KANAN";
+            } else {
+              nextCmd = "DIAM";
+            }
+          } else {
+            if (outOfCenterLeft) {
+              nextCmd = "KIRI";
+            } else if (outOfCenterRight) {
+              nextCmd = "KANAN";
+            } else if (isFar) {
+              nextCmd = "MAJU";
+            } else {
+              nextCmd = "DIAM";
+            }
+          }
+
+          sendCommandToESP(nextCmd);
+        } else {
+          document.getElementById("live-detect-type").innerText = "Tidak ada";
+          document.getElementById("live-target-size").innerText = "0%";
+          hudTarget.innerText = "TARGET: -";
+          eyeTargetX = 0;
+          eyeTargetY = 0;
+          eyeScale = 1.0;
+          sendCommandToESP("DIAM");
+        }
+      }
+
+      requestAnimationFrame(detectLoop);
+    }
+
+    function sendCommandToESP(cmd, force = false) {
+      if (!config.motorEnabled && !force) {
+        currentCmd = "DIAM";
+        return;
+      }
+
+      const now = Date.now();
+      if (cmd !== currentCmd || now - lastSentTime > 350 || force) {
+        currentCmd = cmd;
+        lastSentTime = now;
+        updateHUD();
+
+        fetch(`http://${config.espIp}/cmd?val=${cmd}`, { mode: "no-cors" }).catch(() => {});
+      }
+    }
+
+    function updateHUD() {
+      if (isLocked) {
+        hudLock.innerText = "MODE: TERKUNCI 1 TARGET";
+        hudLock.classList.add("locked");
+      } else {
+        hudLock.innerText = "MODE: BEBAS (5 Jari 3 Detik = Lock)";
+        hudLock.classList.remove("locked");
+      }
+      hudCmd.innerText = `MOTOR: ${config.motorEnabled ? "ON" : "OFF"} | CMD: ${currentCmd}`;
+    }
+
+    function resizeCanvas() {
+      canvas.width = window.innerWidth;
+      canvas.height = window.innerHeight;
+    }
+    window.addEventListener("resize", resizeCanvas);
+    resizeCanvas();
+
+    function drawCartoonEyes() {
+      const w = canvas.width;
+      const h = canvas.height;
+
+      const bgGrad = ctx.createRadialGradient(w / 2, h / 2, Math.min(w, h) * 0.08, w / 2, h / 2, Math.max(w, h) * 0.7);
+      bgGrad.addColorStop(0, "#101626");
+      bgGrad.addColorStop(1, "#040509");
+      ctx.fillStyle = bgGrad;
+      ctx.fillRect(0, 0, w, h);
+
+      eyeCurrentX += (eyeTargetX - eyeCurrentX) * 0.16;
+      eyeCurrentY += (eyeTargetY - eyeCurrentY) * 0.16;
+
+      const now = Date.now();
+      if (!isBlinking && now > nextBlinkTime) {
+        isBlinking = true;
+      }
+      if (isBlinking) {
+        blinkAmount += 0.24;
+        if (blinkAmount >= 1) {
+          blinkAmount = 1;
+          isBlinking = false;
+          nextBlinkTime = now + 2200 + Math.random() * 2800;
+        }
+      } else if (blinkAmount > 0) {
+        blinkAmount = Math.max(0, blinkAmount - 0.24);
+      }
+
+      const baseSize = Math.min(w * 0.17, h * 0.36) * eyeScale;
+      const eyeRadiusX = baseSize * 0.92;
+      const eyeRadiusY = Math.max(4, baseSize * 1.12 * (1 - blinkAmount * 0.95));
+      const spacing = w * 0.21;
+      const centerY = h * 0.55;
+
+      const leftEyeX = w / 2 - spacing;
+      const rightEyeX = w / 2 + spacing;
+
+      const pupilShiftX = eyeCurrentX * (eyeRadiusX * 0.38);
+      const pupilShiftY = eyeCurrentY * (eyeRadiusY * 0.34);
+
+      const accentMain = isLocked ? "#00e676" : "#29b6f6";
+      const accentDark = isLocked ? "#00796b" : "#0277bd";
+
+      [
+        { x: leftEyeX, side: -1 },
+        { x: rightEyeX, side: 1 }
+      ].forEach(({ x: ex, side }) => {
+        ctx.save();
+
+        const browY = centerY - baseSize * 1.28 + (eyeCurrentY * 8);
+        const browW = eyeRadiusX * 1.05;
+        const browTilt = isLocked ? side * -0.14 : (eyeCurrentX * 0.08);
+
+        ctx.save();
+        ctx.translate(ex, browY);
+        ctx.rotate(browTilt);
+        ctx.beginPath();
+        ctx.moveTo(-browW * 0.5, 4);
+        ctx.quadraticCurveTo(0, -14, browW * 0.5, 4);
+        ctx.lineCap = "round";
+        ctx.lineWidth = Math.max(7, baseSize * 0.11);
+        ctx.strokeStyle = accentMain;
+        ctx.shadowColor = accentMain;
+        ctx.shadowBlur = 14;
+        ctx.stroke();
+        ctx.restore();
+
+        ctx.beginPath();
+        ctx.ellipse(ex, centerY, eyeRadiusX, eyeRadiusY, 0, 0, Math.PI * 2);
+
+        const scleraGrad = ctx.createLinearGradient(ex, centerY - eyeRadiusY, ex, centerY + eyeRadiusY);
+        scleraGrad.addColorStop(0, "#ffffff");
+        scleraGrad.addColorStop(0.75, "#eef2f9");
+        scleraGrad.addColorStop(1, "#cfd8e8");
+
+        ctx.fillStyle = scleraGrad;
+        ctx.shadowColor = accentMain;
+        ctx.shadowBlur = 24;
+        ctx.fill();
+        ctx.shadowBlur = 0;
+
+        ctx.lineWidth = Math.max(4, baseSize * 0.05);
+        ctx.strokeStyle = "#1d2436";
+        ctx.stroke();
+
+        ctx.clip();
+
+        const irisRadius = Math.min(eyeRadiusX, baseSize * 1.12) * 0.58;
+        const ix = ex + pupilShiftX;
+        const iy = centerY + pupilShiftY;
+
+        const irisGrad = ctx.createRadialGradient(
+          ix - irisRadius * 0.2,
+          iy - irisRadius * 0.2,
+          irisRadius * 0.1,
+          ix,
+          iy,
+          irisRadius
+        );
+        irisGrad.addColorStop(0, "#80deea");
+        irisGrad.addColorStop(0.35, accentMain);
+        irisGrad.addColorStop(1, accentDark);
+
+        ctx.beginPath();
+        ctx.arc(ix, iy, irisRadius, 0, Math.PI * 2);
+        ctx.fillStyle = irisGrad;
+        ctx.fill();
+
+        ctx.beginPath();
+        ctx.arc(ix, iy, irisRadius * 0.78, 0, Math.PI * 2);
+        ctx.lineWidth = Math.max(2, irisRadius * 0.06);
+        ctx.strokeStyle = "rgba(255, 255, 255, 0.35)";
+        ctx.stroke();
+
+        const pupilRadius = irisRadius * 0.5;
+        ctx.beginPath();
+        ctx.arc(ix, iy, pupilRadius, 0, Math.PI * 2);
+        ctx.fillStyle = "#090b10";
+        ctx.fill();
+
+        ctx.beginPath();
+        ctx.arc(ix - irisRadius * 0.32, iy - irisRadius * 0.32, irisRadius * 0.24, 0, Math.PI * 2);
+        ctx.fillStyle = "#ffffff";
+        ctx.fill();
+
+        ctx.beginPath();
+        ctx.arc(ix + irisRadius * 0.28, iy + irisRadius * 0.24, irisRadius * 0.11, 0, Math.PI * 2);
+        ctx.fillStyle = "rgba(255, 255, 255, 0.85)";
+        ctx.fill();
+
+        const lidHeight = eyeRadiusY * 0.26;
+        ctx.beginPath();
+        ctx.rect(ex - eyeRadiusX - 10, centerY - eyeRadiusY - 10, (eyeRadiusX + 10) * 2, lidHeight + 10);
+        ctx.fillStyle = "rgba(15, 20, 35, 0.35)";
+        ctx.fill();
+
+        ctx.restore();
+      });
+
+      requestAnimationFrame(drawCartoonEyes);
+    }
+
+    drawCartoonEyes();
+  </script>
+</body>
+</html>
