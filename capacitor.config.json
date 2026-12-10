@@ -1,0 +1,8 @@
+{
+  "appId": "com.firli.matarobot",
+  "appName": "Mata Robot ESP32",
+  "webDir": "www",
+  "server": {
+    "cleartext": true
+  }
+}
