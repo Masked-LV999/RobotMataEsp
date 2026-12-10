@@ -40,6 +40,64 @@ jobs:
       - name: Sync web assets to Android
         run: npx cap sync android
 
+      - name: Allow WebView camera permission in MainActivity
+        run: |
+          node -e '
+          const fs = require("fs");
+          const path = require("path");
+
+          function findMainActivity(dir) {
+            if (!fs.existsSync(dir)) return null;
+            for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+              const full = path.join(dir, entry.name);
+              if (entry.isDirectory()) {
+                const found = findMainActivity(full);
+                if (found) return found;
+              } else if (entry.name === "MainActivity.java") {
+                return full;
+              }
+            }
+            return null;
+          }
+
+          const mainPath = findMainActivity("android/app/src/main/java");
+          if (mainPath) {
+            const content = `package com.firli.matarobot;
+
+import android.os.Bundle;
+import android.webkit.PermissionRequest;
+import android.webkit.WebChromeClient;
+import com.getcapacitor.BridgeActivity;
+
+public class MainActivity extends BridgeActivity {
+  @Override
+  public void onCreate(Bundle savedInstanceState) {
+    super.onCreate(savedInstanceState);
+    this.bridge.getWebView().setWebChromeClient(new WebChromeClient() {
+      @Override
+      public void onPermissionRequest(final PermissionRequest request) {
+        runOnUiThread(() -> {
+          String[] requested = request.getResources();
+          for (String r : requested) {
+            if (PermissionRequest.RESOURCE_VIDEO_CAPTURE.equals(r)) {
+              request.grant(requested);
+              return;
+            }
+          }
+          request.deny();
+        });
+      }
+    });
+  }
+}
+`;
+            fs.writeFileSync(mainPath, content, "utf8");
+            console.log("Updated:", mainPath);
+          } else {
+            console.log("MainActivity.java not found");
+          }
+          '
+
       - name: Accept Android SDK licenses
         run: |
           export ANDROID_HOME=${ANDROID_HOME:-/usr/local/lib/android/sdk}
