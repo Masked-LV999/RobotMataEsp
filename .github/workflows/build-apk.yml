@@ -3,7 +3,8 @@ name: Build Android APK
 on:
   workflow_dispatch:
   push:
-    branches: [ "main" ]
+    branches:
+      - main
 
 jobs:
   build:
@@ -42,9 +43,9 @@ jobs:
 
       - name: Allow WebView camera permission in MainActivity
         run: |
-          node -e '
-          const fs = require("fs");
-          const path = require("path");
+          cat << 'EOF' > update-main.mjs
+          import fs from "fs";
+          import path from "path";
 
           function findMainActivity(dir) {
             if (!fs.existsSync(dir)) return null;
@@ -62,41 +63,44 @@ jobs:
 
           const mainPath = findMainActivity("android/app/src/main/java");
           if (mainPath) {
-            const content = `package com.firli.matarobot;
-
-import android.os.Bundle;
-import android.webkit.PermissionRequest;
-import android.webkit.WebChromeClient;
-import com.getcapacitor.BridgeActivity;
-
-public class MainActivity extends BridgeActivity {
-  @Override
-  public void onCreate(Bundle savedInstanceState) {
-    super.onCreate(savedInstanceState);
-    this.bridge.getWebView().setWebChromeClient(new WebChromeClient() {
-      @Override
-      public void onPermissionRequest(final PermissionRequest request) {
-        runOnUiThread(() -> {
-          String[] requested = request.getResources();
-          for (String r : requested) {
-            if (PermissionRequest.RESOURCE_VIDEO_CAPTURE.equals(r)) {
-              request.grant(requested);
-              return;
-            }
-          }
-          request.deny();
-        });
-      }
-    });
-  }
-}
-`;
-            fs.writeFileSync(mainPath, content, "utf8");
+            const lines = [
+              "package com.firli.matarobot;",
+              "",
+              "import android.os.Bundle;",
+              "import android.webkit.PermissionRequest;",
+              "import android.webkit.WebChromeClient;",
+              "import com.getcapacitor.BridgeActivity;",
+              "",
+              "public class MainActivity extends BridgeActivity {",
+              "  @Override",
+              "  public void onCreate(Bundle savedInstanceState) {",
+              "    super.onCreate(savedInstanceState);",
+              "    this.bridge.getWebView().setWebChromeClient(new WebChromeClient() {",
+              "      @Override",
+              "      public void onPermissionRequest(final PermissionRequest request) {",
+              "        runOnUiThread(() -> {",
+              "          String[] requested = request.getResources();",
+              "          for (String r : requested) {",
+              "            if (PermissionRequest.RESOURCE_VIDEO_CAPTURE.equals(r)) {",
+              "              request.grant(requested);",
+              "              return;",
+              "            }",
+              "          }",
+              "          request.deny();",
+              "        });",
+              "      }",
+              "    });",
+              "  }",
+              "}",
+              ""
+            ];
+            fs.writeFileSync(mainPath, lines.join("\n"), "utf8");
             console.log("Updated:", mainPath);
           } else {
             console.log("MainActivity.java not found");
           }
-          '
+          EOF
+          node update-main.mjs
 
       - name: Accept Android SDK licenses
         run: |
@@ -106,23 +110,26 @@ public class MainActivity extends BridgeActivity {
 
       - name: Grant cleartext & camera permissions
         run: |
-          node -e '
-          const fs = require("fs");
+          cat << 'EOF' > update-manifest.mjs
+          import fs from "fs";
+
           const p = "android/app/src/main/AndroidManifest.xml";
           let s = fs.readFileSync(p, "utf8");
           const perms = [
-            "<uses-permission android:name=\"android.permission.CAMERA\" />",
-            "<uses-permission android:name=\"android.permission.INTERNET\" />",
-            "<uses-permission android:name=\"android.permission.ACCESS_NETWORK_STATE\" />"
+            '<uses-permission android:name="android.permission.CAMERA" />',
+            '<uses-permission android:name="android.permission.INTERNET" />',
+            '<uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />'
           ].join("\n    ");
+
           if (!s.includes("android.permission.CAMERA")) {
             s = s.replace("<application", `${perms}\n\n    <application`);
           }
           if (!s.includes("android:usesCleartextTraffic")) {
-            s = s.replace("<application", "<application android:usesCleartextTraffic=\"true\"");
+            s = s.replace("<application", '<application android:usesCleartextTraffic="true"');
           }
           fs.writeFileSync(p, s, "utf8");
-          '
+          EOF
+          node update-manifest.mjs
 
       - name: Build Debug APK
         run: |
